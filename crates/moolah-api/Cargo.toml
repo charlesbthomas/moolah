@@ -1,0 +1,11 @@
+[package]
+name = "moolah-api"
+description = "Wire types shared by the Moolah server and every client"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+uuid = { workspace = true }

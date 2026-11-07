@@ -1,0 +1,20 @@
+[package]
+name = "moolah-tui"
+description = "Terminal client for Moolah (talks to moolah-server over HTTP)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "moolah"
+path = "src/main.rs"
+
+[dependencies]
+moolah-api = { workspace = true }
+moolah-client = { workspace = true }
+anyhow = { workspace = true }
+clap = { workspace = true }
+crossterm = { workspace = true }
+ratatui = { workspace = true }
+time = { workspace = true }
+tokio = { workspace = true }
