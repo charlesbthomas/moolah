@@ -18,3 +18,4 @@ crossterm = { workspace = true }
 ratatui = { workspace = true }
 time = { workspace = true }
 tokio = { workspace = true }
+uuid = { workspace = true }
