@@ -2,6 +2,7 @@
 //! query against the server, refreshed when the live event stream says so.
 
 mod app;
+mod form;
 mod ui;
 
 use std::{sync::mpsc, time::Duration};
@@ -10,7 +11,8 @@ use clap::Parser;
 use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
 use moolah_client::MoolahClient;
 
-use app::App;
+use app::{App, Pane, Tab};
+use form::FormAction;
 
 #[derive(Parser)]
 #[command(name = "moolah", version, about = "Moolah terminal client")]
@@ -76,19 +78,47 @@ fn run(
             && let Event::Key(key) = event::read()?
             && key.kind == KeyEventKind::Press
         {
-            {
+            if let Some(form) = app.form.as_mut() {
+                match form.handle_key(key) {
+                    FormAction::Submit => app.submit_form(),
+                    FormAction::Cancel => app.cancel_form(),
+                    FormAction::None => {}
+                }
+            } else {
+                app.notice = None;
                 match key.code {
-                    KeyCode::Char('q') | KeyCode::Esc => return Ok(()),
+                    KeyCode::Char('q') => return Ok(()),
+                    KeyCode::Esc if app.tab == Tab::Accounts && app.pane == Pane::Register => {
+                        app.focus_accounts()
+                    }
+                    KeyCode::Esc => return Ok(()),
                     KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => {
                         return Ok(());
                     }
                     KeyCode::Tab => app.toggle_tab(),
                     KeyCode::Char('j') | KeyCode::Down => app.move_selection(1),
                     KeyCode::Char('k') | KeyCode::Up => app.move_selection(-1),
-                    KeyCode::Char('h') | KeyCode::Left => app.shift_month(-1),
-                    KeyCode::Char('l') | KeyCode::Right => app.shift_month(1),
                     KeyCode::Char('r') => app.refresh(),
-                    _ => {}
+                    _ => match app.tab {
+                        Tab::Accounts => match key.code {
+                            KeyCode::Enter | KeyCode::Char('l') | KeyCode::Right => {
+                                app.focus_register()
+                            }
+                            KeyCode::Char('h') | KeyCode::Left => app.focus_accounts(),
+                            KeyCode::Char('a') => app.open_add_transaction(),
+                            KeyCode::Char('n') => app.open_new_account(),
+                            KeyCode::Char('c') => app.open_categorize(),
+                            KeyCode::Char('x') => app.open_void(),
+                            _ => {}
+                        },
+                        Tab::Budget => match key.code {
+                            KeyCode::Char('h') | KeyCode::Left => app.shift_month(-1),
+                            KeyCode::Char('l') | KeyCode::Right => app.shift_month(1),
+                            KeyCode::Enter | KeyCode::Char('a') => app.open_assign(),
+                            KeyCode::Char('n') => app.open_new_category(),
+                            _ => {}
+                        },
+                    },
                 }
             }
         }

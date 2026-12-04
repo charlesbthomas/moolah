@@ -71,6 +71,21 @@ impl MoolahClient {
             .await
     }
 
+    /// Sends a command under a caller-chosen idempotency key, so a UI can retry
+    /// a submit that failed in transit without risking a double write.
+    pub async fn execute_with_key(
+        &self,
+        idempotency_key: uuid::Uuid,
+        command: Command,
+    ) -> Result<CommandResponse> {
+        self.execute_envelope(CommandEnvelope {
+            idempotency_key,
+            source: Some(self.source.clone()),
+            command,
+        })
+        .await
+    }
+
     /// Sends a prepared envelope. Re-sending the same envelope (e.g. from an
     /// offline queue) is safe.
     pub async fn execute_envelope(&self, envelope: CommandEnvelope) -> Result<CommandResponse> {
@@ -143,6 +158,16 @@ impl MoolahClient {
             QueryResponse {
                 seq,
                 result: QueryResult::Accounts(v),
+            } => Ok((seq, v)),
+            other => Err(ClientError::Unexpected(format!("{other:?}"))),
+        }
+    }
+
+    pub async fn categories(&self) -> Result<(i64, Vec<moolah_api::Category>)> {
+        match self.query(Query::Categories).await? {
+            QueryResponse {
+                seq,
+                result: QueryResult::Categories(v),
             } => Ok((seq, v)),
             other => Err(ClientError::Unexpected(format!("{other:?}"))),
         }

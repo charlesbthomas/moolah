@@ -1,12 +1,17 @@
 use ratatui::{
     Frame,
+    layout::Rect,
     layout::{Constraint, Layout},
     style::{Color, Modifier, Style, Stylize},
     text::{Line, Span},
-    widgets::{Block, Borders, Cell, List, ListItem, ListState, Paragraph, Row, Table, Tabs},
+    widgets::{
+        Block, Borders, Cell, Clear, List, ListItem, ListState, Paragraph, Row, Table, TableState,
+        Tabs,
+    },
 };
 
-use crate::app::{App, Tab};
+use crate::app::{App, Pane, Tab};
+use crate::form::Form;
 
 pub fn draw(f: &mut Frame, app: &App) {
     let [header, body, footer] = Layout::vertical([
@@ -30,18 +35,96 @@ pub fn draw(f: &mut Frame, app: &App) {
         Tab::Budget => draw_budget(f, app, body),
     }
 
-    let help = match app.tab {
-        Tab::Accounts => "tab: budget  j/k: account  r: refresh  q: quit",
-        Tab::Budget => "tab: accounts  h/l: month  r: refresh  q: quit",
+    let help = match (&app.form, app.tab, app.pane) {
+        (Some(f), _, _) if f.fields.is_empty() => "enter: confirm  esc: cancel",
+        (Some(_), _, _) => "tab/↑↓: field  ←/→: choose  enter: save  esc: cancel",
+        (None, Tab::Accounts, Pane::Accounts) => {
+            "j/k: account  enter: register  a: add txn  n: new account  tab: budget  q: quit"
+        }
+        (None, Tab::Accounts, Pane::Register) => {
+            "j/k: txn  c: categorize  x: void  a: add txn  esc: accounts  q: quit"
+        }
+        (None, Tab::Budget, _) => {
+            "j/k: category  h/l: month  enter: assign  n: new category  tab: accounts  q: quit"
+        }
     };
     f.render_widget(
         Paragraph::new(Line::from(vec![
             Span::raw(help).dark_gray(),
             Span::raw("   "),
+            Span::raw(app.notice.as_deref().unwrap_or("")).green(),
+            Span::raw(if app.notice.is_some() { "  " } else { "" }),
             Span::raw(app.status.as_str()).dark_gray(),
         ])),
         footer,
     );
+
+    if let Some(form) = &app.form {
+        draw_form(f, form);
+    }
+}
+
+fn draw_form(f: &mut Frame, form: &Form) {
+    let label_w = form
+        .fields
+        .iter()
+        .map(|fl| fl.label.len())
+        .max()
+        .unwrap_or(0);
+    let mut lines = Vec::new();
+    if let Some(note) = &form.note {
+        lines.push(Line::from(Span::raw(note.clone()).italic()));
+        lines.push(Line::raw(""));
+    }
+    for (i, field) in form.fields.iter().enumerate() {
+        let focused = i == form.focus;
+        let marker = if focused { "› " } else { "  " };
+        let mut value = field.display();
+        if focused && matches!(field.value, crate::form::FieldValue::Text(_)) {
+            value.push('▏');
+        }
+        let value_style = if focused {
+            Style::new().fg(Color::Yellow)
+        } else {
+            Style::new()
+        };
+        lines.push(Line::from(vec![
+            Span::raw(marker),
+            Span::raw(format!("{:>label_w$}  ", field.label)).bold(),
+            Span::styled(value, value_style),
+        ]));
+    }
+    if form.fields.is_empty() {
+        lines.push(Line::from("Press enter to confirm, esc to cancel."));
+    }
+    if let Some(err) = &form.error {
+        lines.push(Line::raw(""));
+        lines.push(Line::from(Span::raw(err.clone()).red()));
+    }
+
+    let area = centered(f.area(), 64, lines.len() as u16 + 2);
+    f.render_widget(Clear, area);
+    f.render_widget(
+        Paragraph::new(lines)
+            .wrap(ratatui::widgets::Wrap { trim: false })
+            .block(
+                Block::bordered()
+                    .title(form.title.clone())
+                    .border_style(Style::new().fg(Color::Yellow)),
+            ),
+        area,
+    );
+}
+
+fn centered(outer: Rect, width: u16, height: u16) -> Rect {
+    let w = width.min(outer.width);
+    let h = height.min(outer.height);
+    Rect {
+        x: outer.x + (outer.width - w) / 2,
+        y: outer.y + (outer.height - h) / 2,
+        width: w,
+        height: h,
+    }
 }
 
 fn draw_accounts(f: &mut Frame, app: &App, area: ratatui::layout::Rect) {
@@ -62,7 +145,11 @@ fn draw_accounts(f: &mut Frame, app: &App, area: ratatui::layout::Rect) {
     f.render_stateful_widget(
         List::new(items)
             .block(Block::bordered().title(" Accounts "))
-            .highlight_style(Style::new().reversed()),
+            .highlight_style(if app.pane == Pane::Accounts {
+                Style::new().reversed()
+            } else {
+                Style::new().bold()
+            }),
         left,
         &mut state,
     );
@@ -96,8 +183,13 @@ fn draw_accounts(f: &mut Frame, app: &App, area: ratatui::layout::Rect) {
         ],
     )
     .header(Row::new(["Date", "Payee", "Category", "Amount"]).bold())
-    .block(Block::new().borders(Borders::ALL).title(title));
-    f.render_widget(table, right);
+    .block(Block::new().borders(Borders::ALL).title(title))
+    .row_highlight_style(Style::new().reversed());
+    let mut state = TableState::default();
+    if app.pane == Pane::Register {
+        state.select(Some(app.register_selected));
+    }
+    f.render_stateful_widget(table, right, &mut state);
 }
 
 fn draw_budget(f: &mut Frame, app: &App, area: ratatui::layout::Rect) {
@@ -118,8 +210,9 @@ fn draw_budget(f: &mut Frame, app: &App, area: ratatui::layout::Rect) {
     );
 
     let mut rows = Vec::new();
+    let mut selected_row = None;
     let mut last_group: Option<&str> = None;
-    for c in &view.categories {
+    for (i, c) in view.categories.iter().enumerate() {
         if last_group != Some(c.group.as_str()) {
             rows.push(Row::new(vec![Cell::from(c.group.clone())]).bold().cyan());
             last_group = Some(&c.group);
@@ -131,6 +224,9 @@ fn draw_budget(f: &mut Frame, app: &App, area: ratatui::layout::Rect) {
         } else {
             Style::new().dark_gray()
         };
+        if i == app.budget_selected {
+            selected_row = Some(rows.len());
+        }
         rows.push(Row::new(vec![
             Cell::from(format!("  {}", c.name)),
             Cell::from(money_span(c.assigned_cents, 12)),
@@ -152,8 +248,10 @@ fn draw_budget(f: &mut Frame, app: &App, area: ratatui::layout::Rect) {
         ],
     )
     .header(Row::new(["Category", "    Assigned", "    Activity", "   Available"]).bold())
-    .block(Block::bordered().title(" Budget "));
-    f.render_widget(table, table_area);
+    .block(Block::bordered().title(" Budget "))
+    .row_highlight_style(Style::new().reversed());
+    let mut state = TableState::default().with_selected(selected_row);
+    f.render_stateful_widget(table, table_area, &mut state);
 }
 
 fn money_span(cents: i64, width: usize) -> Span<'static> {

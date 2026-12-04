@@ -101,8 +101,20 @@ export MOOLAH_TOKEN=mlh_...
 cargo run -p moolah-tui
 ```
 
-TUI keys: `tab` switch Accounts/Budget · `j/k` pick account · `h/l` change
-month · `r` refresh · `q` quit. It live-updates when another client writes.
+TUI keys (the footer always shows the ones that apply):
+
+| Where | Keys |
+|---|---|
+| Everywhere | `tab` switch Accounts/Budget · `j/k` move · `r` refresh · `q` quit |
+| Accounts | `enter`/`l` into the register · `esc`/`h` back · `a` add transaction · `n` open account |
+| Register | `c` categorize · `x` void (asks to confirm) |
+| Budget | `h/l` change month · `enter`/`a` assign funds · `n` new category |
+| In a form | `tab`/`↑↓` next field · `←/→` cycle a choice · `enter` save · `esc` cancel |
+
+If a save fails (say the server is unreachable) the form stays open with the
+error; pressing `enter` again retries with the same idempotency key, so it can
+never record the write twice. Editing any field starts a fresh key. The TUI
+live-updates when another client writes.
 
 Try it from another terminal while the TUI is open:
 
@@ -135,7 +147,7 @@ conformance suite for future clients.
 
 ## Roadmap
 
-- [ ] Write commands in the TUI (add, categorize, assign)
+- [x] Write commands in the TUI (add, categorize, void, assign, new account/category)
 - [ ] CSV/OFX importer behind a `fetchTransactions(account, since)` adapter trait
 - [ ] SimpleFIN / Teller sync adapter run by a background task
 - [ ] Payee rules for auto-categorization

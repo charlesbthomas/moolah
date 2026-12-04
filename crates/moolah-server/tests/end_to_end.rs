@@ -80,6 +80,31 @@ async fn retries_are_idempotent_over_http() {
 }
 
 #[tokio::test]
+async fn caller_keyed_retries_are_idempotent_and_tagged() {
+    let s = start().await;
+    let c = customer(&s, "Ada", false);
+    let key = uuid::Uuid::new_v4();
+    let cmd = Command::CreateCategory {
+        name: "Groceries".into(),
+        group: "Everyday".into(),
+    };
+    let a = c.execute_with_key(key, cmd.clone()).await.unwrap();
+    let b = c.execute_with_key(key, cmd).await.unwrap();
+    assert!(!a.duplicate);
+    assert!(b.duplicate);
+    assert_eq!(a.entity_id, b.entity_id);
+
+    let (_, cats) = c.categories().await.unwrap();
+    assert_eq!(cats.len(), 1);
+    assert_eq!(cats[0].id, a.entity_id);
+    assert_eq!(cats[0].group, "Everyday");
+
+    let events = c.events_after(0, 100).await.unwrap();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].source, "test");
+}
+
+#[tokio::test]
 async fn tenants_are_isolated_and_auth_is_required() {
     let s = start().await;
     let ada = customer(&s, "Ada", true);
